@@ -2,12 +2,11 @@ package moe.shizuku.manager.utils
 
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.content.pm.UserInfo
-import android.os.Build
 import android.os.IBinder
 import android.os.RemoteException
 import android.os.ServiceManager
 import rikka.hidden.compat.PermissionManagerApis
+import rikka.hidden.compat.UserManagerApis
 import rikka.hidden.compat.util.SystemServiceBinder
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
@@ -23,31 +22,16 @@ object ShizukuSystemApis {
 
     private val users = arrayListOf<UserInfoCompat>()
 
-    @Suppress("UNCHECKED_CAST")
     private fun getUsers(): List<UserInfoCompat> {
         return if (!Shizuku.pingBinder()) {
             arrayListOf(UserInfoCompat(UserHandleCompat.myUserId(), "Owner"))
         } else try {
-            val binder = SystemServiceBinder.get("user") ?: ServiceManager.getService("user")
-            val stub = Class.forName("android.os.IUserManager\$Stub")
-            val um = stub.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
-            val umClass = Class.forName("android.os.IUserManager")
-            val raw = try {
-                umClass.getMethod("getUsers", Boolean::class.javaPrimitiveType)
-                    .invoke(um, true)
-            } catch (_: NoSuchMethodException) {
-                umClass.getMethod(
-                    "getUsers",
-                    Boolean::class.javaPrimitiveType,
-                    Boolean::class.javaPrimitiveType,
-                    Boolean::class.javaPrimitiveType
-                ).invoke(um, true, true, true)
-            } as? List<UserInfo> ?: emptyList()
-            val list = ArrayList<UserInfoCompat>(raw.size)
-            for (ui in raw) {
-                list.add(UserInfoCompat(ui.id, ui.name))
+            val list = UserManagerApis.getUsers(true, true, true)
+            val users: MutableList<UserInfoCompat> = ArrayList<UserInfoCompat>()
+            for (ui in list) {
+                users.add(UserInfoCompat(ui.id, ui.name))
             }
-            list.ifEmpty { arrayListOf(UserInfoCompat(UserHandleCompat.myUserId(), "Owner")) }
+            return users
         } catch (tr: Throwable) {
             arrayListOf(UserInfoCompat(UserHandleCompat.myUserId(), "Owner"))
         }
@@ -75,7 +59,8 @@ object ShizukuSystemApis {
         return if (!Shizuku.pingBinder()) {
             ArrayList()
         } else try {
-            val binder = SystemServiceBinder.get("package") ?: return ArrayList()
+            val rawBinder = ServiceManager.getService("package") ?: return ArrayList()
+            val binder = ShizukuBinderWrapper(rawBinder)
             val stub = Class.forName("android.content.pm.IPackageManager\$Stub")
             val pm = stub.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
                 ?: return ArrayList()
