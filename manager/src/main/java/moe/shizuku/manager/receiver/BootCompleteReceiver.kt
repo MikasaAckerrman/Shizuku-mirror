@@ -174,7 +174,10 @@ class BootCompleteReceiver : BroadcastReceiver() {
         // [fix-8] Skip if we are already close to the ANR deadline.
         if (System.currentTimeMillis() + MDNS_BUDGET_MS > deadline) return
         try { Settings.Global.putInt(cr, "adb_wifi_enabled", 1) } catch (_: Exception) {}
-        if (runCatching { Settings.Global.getInt(cr, "adb_wifi_enabled", 0) }.getOrDefault(0) == 1) {
+        // Android 17+ redacts Settings.Global.adb_wifi_enabled reads to "0" (@Readable(redactedValue = "0")).
+        // Proceed to mDNS if either the read returns 1 or we are on SDK >= 37 and Wi-Fi is active.
+        val wifiEnabledRead = runCatching { Settings.Global.getInt(cr, "adb_wifi_enabled", 0) }.getOrDefault(0) == 1
+        if (wifiEnabledRead || (Build.VERSION.SDK_INT >= 37 && EnvironmentUtils.isWifiConnected(context))) {
             val latch = CountDownLatch(1)
             val adbMdns = AdbMdns(context, AdbMdns.TLS_CONNECT) { port ->
                 if (port <= 0) return@AdbMdns

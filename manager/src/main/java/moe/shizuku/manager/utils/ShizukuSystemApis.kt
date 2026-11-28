@@ -2,14 +2,16 @@ package moe.shizuku.manager.utils
 
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.content.pm.ParceledListSlice
+import android.content.pm.UserInfo
+import android.os.Build
+import android.os.IBinder
 import android.os.RemoteException
-import rikka.hidden.compat.PackageManagerApis
+import android.os.ServiceManager
 import rikka.hidden.compat.PermissionManagerApis
-import rikka.hidden.compat.UserManagerApis
 import rikka.hidden.compat.util.SystemServiceBinder
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
+import java.lang.reflect.InvocationTargetException
 
 object ShizukuSystemApis {
 
@@ -21,16 +23,31 @@ object ShizukuSystemApis {
 
     private val users = arrayListOf<UserInfoCompat>()
 
+    @Suppress("UNCHECKED_CAST")
     private fun getUsers(): List<UserInfoCompat> {
         return if (!Shizuku.pingBinder()) {
             arrayListOf(UserInfoCompat(UserHandleCompat.myUserId(), "Owner"))
         } else try {
-            val list = UserManagerApis.getUsers(true, true, true)
-            val users: MutableList<UserInfoCompat> = ArrayList<UserInfoCompat>()
-            for (ui in list) {
-                users.add(UserInfoCompat(ui.id, ui.name))
+            val binder = SystemServiceBinder.get("user") ?: ServiceManager.getService("user")
+            val stub = Class.forName("android.os.IUserManager\$Stub")
+            val um = stub.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+            val umClass = Class.forName("android.os.IUserManager")
+            val raw = try {
+                umClass.getMethod("getUsers", Boolean::class.javaPrimitiveType)
+                    .invoke(um, true)
+            } catch (_: NoSuchMethodException) {
+                umClass.getMethod(
+                    "getUsers",
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType,
+                    Boolean::class.javaPrimitiveType
+                ).invoke(um, true, true, true)
+            } as? List<UserInfo> ?: emptyList()
+            val list = ArrayList<UserInfoCompat>(raw.size)
+            for (ui in raw) {
+                list.add(UserInfoCompat(ui.id, ui.name))
             }
-            return users
+            list.ifEmpty { arrayListOf(UserInfoCompat(UserHandleCompat.myUserId(), "Owner")) }
         } catch (tr: Throwable) {
             arrayListOf(UserInfoCompat(UserHandleCompat.myUserId(), "Owner"))
         }
@@ -53,18 +70,33 @@ object ShizukuSystemApis {
         )
     }
 
+    @Suppress("UNCHECKED_CAST")
     fun getInstalledPackages(flags: Long, userId: Int): List<PackageInfo> {
         return if (!Shizuku.pingBinder()) {
             ArrayList()
         } else try {
-            val listSlice: ParceledListSlice<PackageInfo>? =
-                PackageManagerApis.getInstalledPackages(
-                    flags,
-                    userId
-                )
-            return if (listSlice != null) {
-                listSlice.list
-            } else ArrayList()
+            val binder = SystemServiceBinder.get("package") ?: return ArrayList()
+            val stub = Class.forName("android.content.pm.IPackageManager\$Stub")
+            val pm = stub.getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+                ?: return ArrayList()
+            val pmClass = Class.forName("android.content.pm.IPackageManager")
+            val result = try {
+                pmClass.getMethod("getInstalledPackages", Long::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                    .invoke(pm, flags, userId)
+            } catch (_: NoSuchMethodException) {
+                pmClass.getMethod("getInstalledPackages", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                    .invoke(pm, flags.toInt(), userId)
+            } ?: return ArrayList()
+            if (result is List<*>) {
+                return result as List<PackageInfo>
+            }
+            (result.javaClass.getMethod("getList").invoke(result) as? List<PackageInfo>) ?: ArrayList()
+        } catch (e: InvocationTargetException) {
+            val cause = e.cause
+            if (cause is RemoteException) {
+                throw RuntimeException(cause.message, cause)
+            }
+            throw RuntimeException((cause ?: e).message, cause ?: e)
         } catch (tr: RemoteException) {
             throw RuntimeException(tr.message, tr)
         }
